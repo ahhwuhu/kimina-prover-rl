@@ -12,21 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from kimina_client import (
-    CheckResponse,
-    KiminaClient,
-    ReplResponse,
-    Snippet,
-    SnippetStatus,
-)
-
+from kimina_prover_rl.reward.lean_client import Lean4Client, verify_concurrent
 from kimina_prover_rl.reward.error_fixing import create_tool_message
 from kimina_prover_rl.reward.format_reward import FormatReward
 from kimina_prover_rl.reward.proof_utils import FormatError, extract_proof_from_text
 
 # Kimina client uses environment variables `LEAN_SERVER_API_URL` and `LEAN_SERVER_API_KEY`
 # by default. Adjust those in `grpo.sh` or pass in URL and API key here directly.
-client = KiminaClient()
 
 
 def format_reward(
@@ -42,7 +34,7 @@ def format_reward(
         formal_statement (str): The formal statement to check against.
         prompt (list[dict]): A list of dictionaries representing the conversation history.
             Each dictionary should have keys like 'role' (e.g., 'user' or 'assistant') and 'content' (the message text).
-        reward_funct (FormatReward): The format reward function to use.
+        reward_func (FormatReward): The format reward function to use.
     Returns:
         FormatError: The format error
     """
@@ -58,8 +50,7 @@ def format_reward(
     format_error, _, _ = reward_func.check_format_error(messages, formal_statement)
     return format_error
 
-
-def formal_rewards(lean4_proofs, timeout=60) -> tuple[list[float], list[str]]:
+def formal_rewards(lean4_proofs, timeout=300) -> tuple[list[float], list[str]]:
     """
     Compute the formal rewards for the given Lean 4 proofs.
     1 if the proof is valid, 0 otherwise.
@@ -70,48 +61,57 @@ def formal_rewards(lean4_proofs, timeout=60) -> tuple[list[float], list[str]]:
         tuple[list[float], list[str]]: A tuple containing the rewards and tool feedbacks used for multiturn
     """
 
-    snippets = [Snippet(id=str(idx), code=proof) for idx, proof in enumerate(lean4_proofs)]
-
     to_skip = [
         "Theorem statement couldn't be parsed from statement.",
         "No proof found in the output.",
     ]
-    snippets_to_check = [s for s in snippets if s.code not in to_skip]
 
-    response: CheckResponse = client.check(
-        snips=snippets_to_check,
-        timeout=timeout,
-        max_workers=40,
-    )
+    to_check_index = []
+    to_check_proof = []
 
-    results: list[ReplResponse] = response.results
-    id_to_result: dict[str, ReplResponse] = {r.id: r for r in results}
+    for idx, proof in enumerate(lean4_proofs):
+        if proof not in to_skip:
+            to_check_index.append(idx)
+            to_check_proof.append(proof)
 
     rewards, tool_feedbacks = [], []
-
-    for s in snippets:
-        if (result := id_to_result.get(s.id)) is None:
+    
+    if not to_check_proof:
+        for _ in lean4_proofs:
             rewards.append(0.0)
             tool_feedbacks.append("filtered proof.")
-            continue
+        return rewards, tool_feedbacks
 
-        analysis = result.analyze()
+    client = Lean4Client(url="http://localhost:8000", timeout=timeout)
+    verify_results = verify_concurrent(
+        codes=to_check_proof,
+        lean4_client=client,
+        accept_sorry=False,
+        max_workers=128,
+    )
 
-        if analysis.status == SnippetStatus.valid:
-            rewards.append(1.0)
-            tool_feedbacks.append("valid proof found.")
-            continue
+    verify_results_indices = dict(zip(to_check_index, verify_results))
 
-        rewards.append(0.0)
-        tool_feedback = create_tool_message(formal_code=s.code, lean_feedback=result.model_dump())
-        tool_feedbacks.append(tool_feedback)
+    for i in range(len(lean4_proofs)):
+        if i not in to_check_index:
+            rewards.append(0.0)
+            tool_feedbacks.append("filtered proof.")
+        else:
+            is_valid, result_dict = verify_results_indices[i]
+            
+            if is_valid:
+                rewards.append(1.0)
+                tool_feedbacks.append("valid proof found.")
+            else:
+                rewards.append(0.0)
+                tool_feedback = create_tool_message(formal_code=lean4_proofs[i], lean_feedback=result_dict)
+                tool_feedbacks.append(tool_feedback)
 
-    assert len(rewards) == len(snippets), "Unexpected number of rewards: got {}, expected {}".format(
-        len(rewards), len(snippets)
+    assert len(rewards) == len(lean4_proofs), "Unexpected number of rewards: got {}, expected {}".format(
+        len(rewards), len(lean4_proofs)
     )
 
     return rewards, tool_feedbacks
-
 
 def reward(
     data_sources: list[str],
@@ -150,7 +150,11 @@ def reward(
 
     proof_rws, tool_feedbacks = formal_rewards(lean4_proofs)
 
-    scores = [proof_rw * format_rw for proof_rw, format_rw in zip(proof_rws, format_rws, strict=False)]
+    scores = [
+        proof_rw * format_rw
+        # -1 if proof_rw == 0 else (0 if format_rw == 0 else 1)
+        for proof_rw, format_rw in zip(proof_rws, format_rws, strict=False)
+    ]
 
     if not return_dict:
         return scores

@@ -17,18 +17,16 @@ from pathlib import Path
 
 from datasets import load_dataset
 
-PROMPT = """Think about and solve the following problems step by step in Lean 4.
+PROMPT = """
+Complete the following Lean 4 code:
 
-# Problem:
-{informal_problem}
-
-# Formal Statement:
 ```lean4
 {formal_statement}
 ```
-"""
 
-SYSTEM_PROMPT = "You are an expert in mathematics and proving theorems in Lean 4."
+Before producing the Lean 4 code to formally prove the given theorem, provide a detailed proof plan outlining the main proof steps and strategies.
+The plan should highlight key ideas, intermediate lemmas, and proof structures that will guide the construction of the final formal proof.
+""".strip()
 
 
 def check_is_already_downloaded(path: Path) -> bool:
@@ -37,12 +35,10 @@ def check_is_already_downloaded(path: Path) -> bool:
 
 def format_for_verl(sample: dict) -> str:
     user_prompt = PROMPT.format(
-        informal_problem=sample["informal_problem"],
         formal_statement=sample["formal_statement"],
     )
 
     prompt = [
-        {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user_prompt},
     ]
 
@@ -72,8 +68,8 @@ def prepare_test_split(hf_identifier: str):
 
 def prepare_train_split(hf_identifier: str):
     dataset = load_dataset(hf_identifier, split="train")
-
-    dataset = dataset.rename_column("source", "data_source")
+    dataset = dataset.add_column("data_source", [hf_identifier] * len(dataset))
+    # dataset = dataset.rename_column("tags", "data_source") ## source -> tags
     dataset = dataset.rename_column("natural_language", "informal_problem")
     dataset = dataset.map(format_for_verl)
 

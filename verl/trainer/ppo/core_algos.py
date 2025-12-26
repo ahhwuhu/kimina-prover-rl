@@ -204,6 +204,27 @@ def get_kl_controller(kl_ctrl):
     else:
         raise NotImplementedError
 
+def num_pos_eq_neg(x):
+    # 转成 tensor，方便统计和索引
+    vals = torch.tensor([v.item() for v in x])
+
+    pos_idx = (vals > 0).nonzero(as_tuple=True)[0]
+    neg_idx = (vals < 0).nonzero(as_tuple=True)[0]
+
+    num_pos = len(pos_idx)
+    num_neg = len(neg_idx)
+
+    if num_pos == num_neg:
+        return x  # 已经平衡，无需处理
+
+    if num_pos < num_neg:
+        extra = num_neg - num_pos
+        drop_idx = neg_idx[torch.randperm(num_neg)[:extra]]
+        # 把多余的置 0（list 不支持 tensor 索引，逐个处理）
+        for i in drop_idx.tolist():
+            x[i] = torch.tensor(0.0)
+        
+    return x
 
 @register_adv_est(AdvantageEstimator.GAE)  # or simply: @register_adv_est("gae")
 def compute_gae_advantage_return(
@@ -297,6 +318,7 @@ def compute_grpo_outcome_advantage(
     scores = token_level_rewards.sum(dim=-1)
 
     id2score = defaultdict(list)
+    id2adv = defaultdict(list)
     id2mean = {}
     id2std = {}
 
@@ -319,6 +341,16 @@ def compute_grpo_outcome_advantage(
                 scores[i] = (scores[i] - id2mean[index[i]]) / (id2std[index[i]] + epsilon)
             else:
                 scores[i] = scores[i] - id2mean[index[i]]
+        for i in range(bsz):
+            id2adv[index[i]].append(scores[i])
+        for idx in id2adv:
+            id2adv[idx] = num_pos_eq_neg(id2adv[idx])
+        appear_times = {}
+        for i in range(bsz):
+            idx = index[i]
+            idx_times = appear_times.get(idx, 0)
+            scores[i] = id2adv[idx][idx_times]
+            appear_times[idx] = idx_times + 1
         scores = scores.unsqueeze(-1) * response_mask
 
     return scores, scores

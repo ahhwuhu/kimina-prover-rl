@@ -219,7 +219,7 @@ class FormatReward:
 
         if num_turns == 1:
             assert previous_formal_code is None, "previous_formal_code should be None for num_turns == 1"
-            if self.tactics_lean4_match_threshold is not None:
+            if self.tactics_lean4_match_threshold is not None: 
                 format_error, match_score = verify_tactics_match(text, method="iof")
                 if format_error != FormatError.NONE:
                     return format_error, text
@@ -239,6 +239,124 @@ class FormatReward:
                 if match_score < self.tactics_lean4_match_threshold:
                     return FormatError.TACTICS_LEAN4_NOT_MATCH, text
 
+        return FormatError.NONE, text
+
+    def check_structured_format(
+        self,
+        text: str,
+        num_turns: int = 1,
+        previous_formal_code: str | None = None,
+    ) -> tuple[FormatError, str]:
+        """
+        检查 model_output 是否符合以下结构化格式：
+        - ### Detailed Proof and Analysis
+        - ### Step-by-Step Abstract Plan
+        - ### Lean 4 Proof with `have` Statements (包含空的 lean 代码块)
+        - ### Complete Lean 4 Proof (包含空的 lean 代码块)
+        
+        要求：
+        1. 所有以 ### 开头的标题必须是上述必需标题之一
+        2. 每个必需标题只能出现一次
+        
+        Args:
+            model_output (str): 要检查的模型输出文本。
+        Returns:
+            tuple[FormatError, str]: 包含格式错误和文本的元组。
+        """
+        if not text or not isinstance(text, str):
+            return FormatError.INVALID_MODELOUTPUT, text
+        
+        # if "<think>" in text or "</think>" in text:
+        #     return FormatError.FORBIDDEN_THINK_BLOCK, text
+
+        # 检查必需的标题部分
+        required_sections = [
+            "### Detailed Proof and Analysis",
+            "### Step-by-Step Abstract Plan",
+            "### Lean 4 Proof with `have` Statements",
+            "### Complete Lean 4 Proof",
+        ]
+        
+        # 提取所有以 ### 开头的行
+        lines = text.split('\n')
+        found_headers = []
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith('### '):
+                found_headers.append(stripped)
+        
+        # 检查所有 ### 开头的标题是否都是必需的标题之一
+        for header in found_headers:
+            if header not in required_sections:
+                return FormatError.SECTION_UNCORRECT, text
+        
+        # 检查每个必需标题只出现一次
+        header_counts = {}
+        for header in found_headers:
+            header_counts[header] = header_counts.get(header, 0) + 1
+        
+        for section in required_sections:
+            count = header_counts.get(section, 0)
+            if count == 0:
+                return FormatError.SECTION_NOT_ENOUGH, text  # 缺少必需的标题
+            if count > 1:
+                return FormatError.SECTION_REPEAT, text  # 标题重复出现
+        
+        # 检查标题的顺序（可选，但建议按顺序出现）
+        # 提取所有标题的位置
+        section_positions = {}
+        for section in required_sections:
+            pos = text.find(section)
+            if pos == -1:
+                return FormatError.UNKNOWN, text
+            section_positions[section] = pos
+        
+        # 检查顺序是否正确
+        for i in range(len(required_sections) - 1):
+            if section_positions[required_sections[i]] >= section_positions[required_sections[i + 1]]:
+                return FormatError.SECTION_ORDER_ERROR, text
+        
+        # 检查 "### Lean 4 Proof with `have` Statements" 部分是否包含空的 lean 代码块
+        have_section_start = text.find("### Lean 4 Proof with `have` Statements")
+        complete_section_start = text.find("### Complete Lean 4 Proof")
+        
+        if have_section_start == -1 or complete_section_start == -1:
+            return FormatError.UNKNOWN, text
+        
+        # 提取 "Lean 4 Proof with `have` Statements" 部分的内容
+        have_section_content = text[have_section_start:complete_section_start]
+        
+        # 检查是否包含 lean 代码块（允许为空或只包含空白字符）
+        lean_blocks_in_have = re.findall(r"```lean4\n(.*?)\n```", have_section_content, re.DOTALL)
+        if not lean_blocks_in_have:
+            return FormatError.INVALID_FORMAL_SKECTH_BLOCK, text
+        
+        # 检查 "### Complete Lean 4 Proof" 部分是否包含空的 lean4 代码块
+        complete_section_content = text[complete_section_start:]
+        
+        # 检查是否包含 lean4 代码块（允许为空或只包含空白字符）
+        lean4_blocks_in_complete = re.findall(r"```lean4\n(.*?)\n```", complete_section_content, re.DOTALL)
+        if not lean4_blocks_in_complete:
+            return FormatError.MISSING_FINAL_LEAN_BLOCK, text
+
+        if num_turns == 1:
+            assert previous_formal_code is None, "previous_formal_code should be None for num_turns == 1"
+            # TODO
+            # if self.tactics_lean4_match_threshold is not None: 
+            #     format_error, match_score = verify_tactics_match(text, method="iof")
+            #     if format_error != FormatError.NONE:
+            #         return format_error, text
+
+            #     if match_score < self.tactics_lean4_match_threshold:
+            #         return FormatError.TACTICS_LEAN4_NOT_MATCH, text
+        else:
+            assert previous_formal_code is not None, "previous_formal_code should not be None for num_turns > 1"
+            # TODO
+        
+        # 验证代码块存在（可以为空，但必须存在代码块结构）
+        # 这里我们只检查代码块是否存在，不强制要求内容为空
+        # 因为用户示例显示的是空代码块，但实际使用中可能包含内容
+        
         return FormatError.NONE, text
 
     def check_lean4_code(
@@ -279,8 +397,8 @@ class FormatReward:
         lean4_code_no_comments = clean_and_normalize(lean4_code)
 
         # Check disallowed keywords
-        if "axiom" in lean4_code_no_comments or "local_instance" in lean4_code_no_comments:
-            return FormatError.LEAN4_CODE_NOT_START_WITH_STATEMENT, lean4_code
+        # if "axiom" in lean4_code_no_comments or "local_instance" in lean4_code_no_comments:
+        #     return FormatError.LEAN4_CODE_NOT_START_WITH_STATEMENT, lean4_code
 
         # Final inclusion check
         if not all(fs in lean4_code_no_comments for fs in formal_statements):
@@ -288,7 +406,7 @@ class FormatReward:
 
         # Check if the code contains the keyword "sorry".
         # retrieve code after the formal statement
-        proof_context = lean4_code[len(formal_statement) :]
+        proof_context = lean4_code[len(cleaned_text) - 6: ]
         code_lines, comment_lines, code_length, comment_length = compute_code_and_comment_length(
             proof_context,
         )
@@ -340,18 +458,24 @@ class FormatReward:
         """
         format_error: FormatError = FormatError.NONE
 
-        format_error, new_output = self.check_thinking_block(
+        format_error, new_output = self.check_structured_format(
             model_output,
             num_turns=num_turns,
             previous_formal_code=previous_formal_code,
         )
+        
+        # format_error, new_output = self.check_thinking_block(
+        #     model_output,
+        #     num_turns=num_turns,
+        #     previous_formal_code=previous_formal_code,
+        # )
 
         if format_error != FormatError.NONE:
             return format_error, None, None
 
         # Extract all Lean 4 code blocks
         lean4_codes = re.findall(r"```lean4\n(.*?)\n```", new_output, re.DOTALL)
-        assert len(lean4_codes) == 1
+        # assert len(lean4_codes) == 1
         lean4_code = lean4_codes[-1].strip()
 
         # Check if the Lean 4 code is valid

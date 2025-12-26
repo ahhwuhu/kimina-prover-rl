@@ -48,12 +48,12 @@ pip install -e .
 ```
 cd recipe/kimina_prover_rl
 
-export LEAN_SERVER_API_URL="http://localhost"
+export LEAN_SERVER_API_URL="http://localhost:8000"
 ```
 If your server is configured with an API key you’ll also need to export it:
 
 ```
-export LEAN_SERVER_API_KEY="your-api-key"
+export LEAN_SERVER_API_KEY=""
 ```
 
 To start training, simply run:

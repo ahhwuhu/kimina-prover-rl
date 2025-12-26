@@ -29,10 +29,18 @@ class FormatError(Enum):
     GENERATION_REPEATS = "Generation repeats."
     NO_VALID_LEAN4_CODE_BLOCK = "Could not find a valid lean4 code block."
     NO_VALID_THINK_BLOCK = "Could not find a valid think block."
+    FORBIDDEN_THINK_BLOCK = "The think block is not allowed."
+    SECTION_UNCORRECT = "There is uncorrect header started with ###."
+    SECTION_NOT_ENOUGH = "The section title is not enough."
+    SECTION_REPEAT = "The section title repeat."
+    SECTION_ORDER_ERROR = "The order of section title is wrong."
     INVALID_LEAN4_CODE_BLOCK_COUNT = "There must be exactly one lean4 code block."
+    INVALID_FORMAL_SKECTH_BLOCK = "The formal skecth is empty."
+    INVALID_MODELOUTPUT = "The model output is empty."
     INVALID_THINK_BLOCK_COUNT = "There must be exactly one think block."
     INSUFFICIENT_TACTICS_BLOCKS = "There must be more than one tactics block."
     MISSING_CONCLUSION_BLOCK = "Conclusion block is missing between the think block and lean4 code block."
+    MISSING_FINAL_LEAN_BLOCK = "The final lean4 code block is missing."
     LEAN4_CODE_NOT_START_WITH_STATEMENT = "Lean 4 code does not start with the formal statement."
     LEAN4_CODE_TOO_MANY_COMMENTS_CHAR = "Lean 4 code contains too many comments (in characters)."
     LEAN4_CODE_TOO_MANY_COMMENTS_LINES = "Lean 4 code contains too many comments (in lines)."
@@ -85,6 +93,23 @@ def remove_comments(code: str, remove_empty_lines: bool = False) -> str:
         code = "\n".join(filtered_lines)
     return code
 
+def get_problem_name(formal_statement: str) -> str:
+    list = [
+        tok
+        for tok in re.split(r"[ :\{\[\(]+", formal_statement.replace("\n", " "))
+        if tok
+    ]
+
+    try:
+        if "theorem" in list:
+            index = list.index("theorem") + 1
+        else:
+            index = list.index("lemma") + 1
+
+        return list[index]
+
+    except Exception as e:
+        print(f"An error occurred: {e}")
 
 def get_statement_split_indices(code: str) -> list[int]:
     """

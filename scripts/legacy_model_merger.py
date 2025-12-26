@@ -19,8 +19,8 @@ To merge FSDP checkpoints:
 ```sh
 python scripts/legacy_model_merger.py merge \
     --backend fsdp \
-    --local_dir checkpoints/verl_fsdp_gsm8k_examples/qwen2_5_0b5_fsdp_saveload/global_step_1/actor \
-    --target_dir /path/to/merged_hf_model
+    --local_dir /home/liujunqi/project/kimina-prover-rl/recipe/kimina_prover_rl/checkpoints/amss-prover/AMSS-prover-8B-1217-iter30-iter70/global_step_24/actor/huggingface \
+    --target_dir /home/liujunqi/project/kimina-prover-rl/recipe/kimina_prover_rl/checkpoints/rl_1217_s30_s70_s24
 ```
 
 To merge Megatron checkpoints:

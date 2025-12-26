@@ -91,6 +91,8 @@ target/
 # celery beat schedule file
 celerybeat-schedule
 
+.claude/
+
 # dotenv
 .env
 
